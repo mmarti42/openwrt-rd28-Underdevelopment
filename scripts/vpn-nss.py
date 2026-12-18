@@ -9,7 +9,14 @@ dep = '+kmod-qca-nss-ecm +kmod-qca-nss-drv-vlan-mgr'
 text = mk.read_text()
 if text.count(dep) != 1:
     raise SystemExit('Unexpected dependencies in nss-tools-dwmac')
-mk.write_text(text.replace(dep, '+kmod-qca-nss-drv-vlan-mgr'))
+text = text.replace(dep, '+kmod-qca-nss-drv-vlan-mgr')
+# OpenWrt merges build prerequisites across subpackages of the same source.
+# The separate EDMA profile needs ECM only on IPQ807x and IPQ60xx, as for PPE.
+if text.count('+kmod-qca-nss-ecm ') != 1:
+    raise SystemExit('Unexpected additional ECM dependency')
+text = text.replace('+kmod-qca-nss-ecm ', '+TARGET_qualcommax_ipq807x:kmod-qca-nss-ecm '
+                   '+TARGET_qualcommax_ipq60xx:kmod-qca-nss-ecm ')
+mk.write_text(text)
 script = plane.read_text()
 for start, stop in (
     ('modprobe ecm front_end_selection=', '# The PPPoE manager only learns'),
