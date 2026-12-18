@@ -21,7 +21,7 @@ def check(root):
     themes = [p for p in entries if p.startswith("luci-theme-")]
     assert themes == ["luci-theme-bootstrap"], themes
     forbidden = re.compile(
-        r"wireguard|geosite|geoip|^luci-i18n-.+-es$|^iperf3$|^ethtool$|^argon"
+        r"wireguard|geosite|geoip|^kmod-qca-nss-ecm$|^luci-i18n-.+-es$|^iperf3$|^ethtool$|^argon"
     )
     unwanted = [p for p in entries if forbidden.search(p)]
     assert not unwanted, unwanted

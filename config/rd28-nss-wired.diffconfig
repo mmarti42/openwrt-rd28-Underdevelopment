@@ -1,6 +1,7 @@
 # Stage nss2: IPQ5018 NSS Ethernet + YT9215S (yt921x-8021q) + NAT + PPPoE + SQM
 # 256 MiB profile (NSS LOW + firmware 12.2-156)
 CONFIG_PACKAGE_nss-tools-dwmac=y
+# CONFIG_PACKAGE_kmod-qca-nss-ecm is not set
 CONFIG_NSS_MEM_PROFILE_LOW=y
 # CONFIG_NSS_MEM_PROFILE_MEDIUM is not set
 # CONFIG_NSS_MEM_PROFILE_HIGH is not set
