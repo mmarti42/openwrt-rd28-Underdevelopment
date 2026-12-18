@@ -1,13 +1,13 @@
 #!/bin/sh
-# Xiaomi RD28 local defaults: Bolivia time zone / regulatory domain.
+# Xiaomi RD28 local defaults: Moscow time zone.
 # Runs once on first boot (and on every boot of the RAM-only initramfs image).
 
 [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "xiaomi,rd28" ] || exit 0
 
 uci -q batch <<'EOF'
 set system.@system[0].hostname='OpenWrt-RD28'
-set system.@system[0].zonename='America/La_Paz'
-set system.@system[0].timezone='<-04>4'
+set system.@system[0].zonename='Europe/Moscow'
+set system.@system[0].timezone='MSK-3'
 commit system
 EOF
 
@@ -17,9 +17,7 @@ EOF
 # Late ath11k load with a crash latch (installed system only; see the script)
 [ -x /etc/init.d/rd28-wifi ] && /etc/init.d/rd28-wifi enable
 
-# Regulatory domain is applied when the radios appear (see
-# /etc/hotplug.d/ieee80211/90-rd28-country); remember the wish here.
-touch /etc/rd28-country-bo
+# Leave country selection to the owner in LuCI.
 
 # r10: administration only from the LAN, LuCI over HTTPS (luci-ssl).
 # No password is set here: the owner sets it with 'passwd' (reminder at login).

@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+    umask 077
+    /usr/libexec/rpcd/rd28.vpn prepare >/dev/null || return 1
+    procd_open_instance
+    procd_set_param command /usr/bin/sing-box run -c /var/run/rd28-vpn/run.json
+    procd_set_param respawn 3600 5 5
+    procd_set_param env GOMEMLIMIT=24MiB GOGC=50 GOMAXPROCS=2
+    procd_set_param term_timeout 3
+    procd_close_instance
+}

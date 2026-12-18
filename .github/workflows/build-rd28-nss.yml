@@ -1,4 +1,4 @@
-name: Build RD28-NSS (experimental, kuncy7/openwrt-nss-edma tree)
+name: Build RD28-NSS English IPv4 lab
 
 # Independent experimental branch. Never shares tags, caches or artifacts
 # with the mainline RD28 builds. Staged: see docs/RD28_NSS_PLAN.md.
@@ -7,30 +7,18 @@ name: Build RD28-NSS (experimental, kuncy7/openwrt-nss-edma tree)
 #   nss3  full NSS: nss2 + Wi-Fi offload enabled (wifi_offload=1) + 256M slim pools.
 
 on:
+  push:
+    branches: [rd28-vpn]
+    paths: ['files/**', 'config/**', 'scripts/**', 'patches/**', '.github/workflows/build-rd28-nss.yml']
   workflow_dispatch:
     inputs:
       nss_ref:
         description: "kuncy7/openwrt-nss-edma commit (branch c3po-tag-8021q)"
         required: true
         default: "5b38de02a196ddc12170a6826cdc9997ce388f71"
-      publish_release:
-        description: "Publish a pre-release when the build succeeds"
-        type: boolean
-        default: false
-  push:
-    branches: [ "claude/rd28-nss" ]
-    paths:
-      - ".github/workflows/build-rd28-nss.yml"
-      - "target/**"
-      - "patches/**"
-      - "scripts/**"
-      - "config/rd28-nss*.diffconfig"
-      - "files/**"
-      - "firmware/**"
-      - "RELEASE-NSS"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rd28-nss-${{ github.ref }}
@@ -102,9 +90,8 @@ jobs:
             echo "feed $f $rev" | tee -a "$GITHUB_WORKSPACE/logs/revisions.txt"
           done
           ./scripts/feeds update -i
-          ./scripts/feeds install -p luci luci luci-ssl luci-i18n-base-es luci-i18n-firewall-es luci-proto-wireguard \
-            luci-app-wol luci-i18n-wol-es 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/feeds.log"
-          ./scripts/feeds install -p packages nano iperf3 etherwake sqm-scripts 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/feeds.log"
+          ./scripts/feeds install -p luci luci luci-ssl luci-app-wol 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/feeds.log"
+          ./scripts/feeds install -p packages sing-box etherwake sqm-scripts 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/feeds.log"
           ./scripts/feeds install -a -p nss 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/feeds.log"
           if grep -qiE "recursive dependency|circular" "$GITHUB_WORKSPACE/logs/feeds.log"; then
             echo "::error::Recursive dependency reported by feeds"; exit 1
@@ -113,11 +100,18 @@ jobs:
       - name: Integrate RD28 into the NSS tree
         run: |
           python3 scripts/apply-rd28.py openwrt "$GITHUB_WORKSPACE"
-          rsync -a files/ openwrt/files/
+          rsync -a --exclude='/usr/sbin/rd28-diag' --exclude='/usr/sbin/rd28-irqwatch' \
+            --exclude='/usr/sbin/rd28-memsnap' --exclude='/usr/sbin/rd28-memlog' \
+            --exclude='/usr/sbin/rd28-minfree-ab' files/ openwrt/files/
           echo "$(tr -d '[:space:]' < RELEASE-NSS)-$RD28_VARIANT" > openwrt/files/etc/rd28-variant
           python3 scripts/make-board2.py firmware/xiaomi_rd28 openwrt/files | tee logs/board2.txt
           chmod +x openwrt/files/etc/uci-defaults/* openwrt/files/etc/hotplug.d/ieee80211/* \
                    openwrt/files/etc/init.d/* openwrt/files/usr/sbin/*
+          chmod +x openwrt/files/usr/libexec/rpcd/rd28.vpn
+          # Keep the NSS Wi-Fi path but do not arm accelerated routed connections.
+          plane=openwrt/package/nss/nss-tools/files/nss-dwmac-up
+          grep -q '^modprobe ecm ' "$plane"
+          sed -i 's/^modprobe ecm .*/: # RD28 VPN: leave routed traffic on CPU/' "$plane"
           git -C openwrt diff > logs/openwrt-rd28.diff
           git -C openwrt status --short > logs/openwrt-status.txt
 
@@ -144,6 +138,12 @@ jobs:
           grep -qx "CONFIG_NET_DSA_TAG_YT921X_8021Q=y" target/linux/qualcommax/ipq50xx/config-default || { echo "::error::CONFIG_NET_DSA_TAG_YT921X_8021Q missing in kernel config-default"; exit 1; }
           if [ "$RD28_VARIANT" = "nss3" ]; then
             grep -qx "CONFIG_ATH11K_NSS_MEM_PROFILE_256M=y" .config || { echo "::error::CONFIG_ATH11K_NSS_MEM_PROFILE_256M is not selected"; exit 1; }
+          fi
+          for sym in PACKAGE_sing-box SINGBOX_WITH_UTLS PACKAGE_kmod-tun PACKAGE_kmod-inet-diag PACKAGE_firewall4 PACKAGE_luci-theme-bootstrap; do
+            grep -Fxq "CONFIG_${sym}=y" .config || { echo "missing $sym"; exit 1; }
+          done
+          if grep -Eq '^CONFIG_SINGBOX_WITH_(CLASH_API|GVISOR|QUIC|TAILSCALE|WIREGUARD)=y$' .config; then
+            echo "unexpected sing-box feature"; exit 1
           fi
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/logs/final.diffconfig"
           echo "CONFIG_HASH=$(sha256sum .config | cut -c1-16)" >> "$GITHUB_ENV"
@@ -222,18 +222,35 @@ jobs:
         working-directory: openwrt
         run: |
           ls -la "$TARGET_DIR"
+          manifest=$(ls "$TARGET_DIR"/*-"$DEVICE".manifest)
+          grep -q '^sing-box ' "$manifest" || exit 1
+          if grep -E '^(luci-i18n-.*-es|luci-proto-wireguard|wireguard-tools|kmod-wireguard|iperf3|ethtool|luci-theme-argon) ' "$manifest"; then
+            echo "Unexpected package in image"; exit 1
+          fi
           for kind in initramfs-uImage.itb initramfs-factory.ubi squashfs-factory.ubi squashfs-sysupgrade.bin; do
             f=$(ls "$TARGET_DIR"/*-"$DEVICE"-"$kind" 2>/dev/null | head -n1 || true)
             [ -s "$f" ] || { echo "::error::missing image: *-$DEVICE-$kind"; exit 1; }
           done
           for f in "$TARGET_DIR"/*-"$DEVICE"-*factory.ubi; do
+            bytes=$(stat -c %s "$f")
+            echo "$f $bytes bytes (30 MiB nominal slot)"
+            [ "$bytes" -lt 31457280 ] || { echo "Image reaches or exceeds slot size"; exit 1; }
             [ "$(head -c4 "$f")" = "UBI#" ] || { echo "::error::$f is not a UBI image"; exit 1; }
           done
           rm -rf /tmp/su && mkdir -p /tmp/su
           tar -xf "$TARGET_DIR"/*-"$DEVICE"-squashfs-sysupgrade.bin -C /tmp/su
           unsquashfs -q -n -d /tmp/su/root-x /tmp/su/sysupgrade-"$DEVICE"/root \
-            lib/firmware lib/modules lib/nss lib/upgrade etc/init.d etc/uci-defaults usr/sbin etc/modules.d etc/rd28-variant >/dev/null 2>&1 || true
+            usr/bin/sing-box usr/libexec/rpcd usr/share/rd28-vpn www/luci-static/resources/view/rd28 lib/firmware lib/modules lib/nss lib/upgrade etc/init.d etc/uci-defaults usr/sbin etc/modules.d etc/rd28-variant >/dev/null 2>&1 || true
           RX=/tmp/su/root-x
+          test -x "$RX/usr/bin/sing-box"
+          test -x "$RX/usr/libexec/rpcd/rd28.vpn"
+          test -x "$RX/etc/init.d/rd28-vpn"
+          test -s "$RX/www/luci-static/resources/view/rd28/vpn.js"
+          for rule in sites.srs ru.srs defaults.json sites.json; do
+            cmp "$GITHUB_WORKSPACE/files/usr/share/rd28-vpn/$rule" "$RX/usr/share/rd28-vpn/$rule"
+          done
+          test -x "$RX/etc/uci-defaults/99-rd28-v4"
+          test ! -f "$RX/usr/sbin/rd28-memlog"
           ls "$RX"/lib/firmware/ath11k/*/hw1.0/board-2.bin
           [ -s "$RX/lib/firmware/qca-nss0-retail-12.2.bin" ] || { echo "::error::NSS 12.2 firmware missing"; exit 1; }
           [ -x "$RX/usr/sbin/rd28-mode" ] || { echo "::error::rd28-mode missing"; exit 1; }
@@ -261,7 +278,7 @@ jobs:
           echo "checks OK"
 
       - name: Collect
-        if: always()
+        if: success()
         run: |
           mkdir -p out
           for f in openwrt/"$TARGET_DIR"/*"$DEVICE"*; do
@@ -275,7 +292,7 @@ jobs:
           for f in logs/*.log; do [ -f "$f" ] && xz -T0 -k -6 "$f"; done
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: rd28nss-images-${{ matrix.variant }}-${{ github.run_number }}
           path: out/
@@ -292,32 +309,3 @@ jobs:
             logs/*.diffconfig
             logs/*.dts
           retention-days: 30
-
-  release:
-    needs: build
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: rd28nss-images-*-${{ github.run_number }}
-          path: out
-          merge-multiple: true
-      - name: Publish pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ls out/sha256sums-*.txt >/dev/null 2>&1 || { echo "::error::nothing built"; exit 1; }
-          TAG="rd28nss-$(date -u +%Y%m%d)-$(tr -d '[:space:]' < RELEASE-NSS)"
-          if gh release view "$TAG" >/dev/null 2>&1; then TAG="$TAG-b${{ github.run_number }}"; fi
-          {
-            echo "Xiaomi RD28 - EXPERIMENTAL RD28-NSS branch (kuncy7/openwrt-nss-edma tree) - COMPILE-TESTED ONLY"
-            echo
-            echo "Stage r11-NSS (nss2 wired+PPPoE+SQM; nss3 + Wi-Fi offload). Read docs/RD28_NSS_PLAN.md on branch claude/rd28-nss."
-            echo
-            echo '```'; cat out/revisions.txt; echo; cat out/sha256sums-*.txt; echo '```'
-          } > notes.md
-          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
-            --title "RD28-NSS ${TAG} (experimental; sin probar en hardware)" --notes-file notes.md \
-            out/*xiaomi_rd28-* out/sha256sums-*.txt out/config-*.buildinfo out/revisions.txt

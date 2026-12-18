@@ -1,0 +1,1 @@
+{"domains":[{"domain":"reimg2.org","route":"direct"},{"domain":"reimg.org","route":"direct"},{"domain":"remanga.org","route":"direct"},{"domain":"showip.net","route":"direct"}],"local":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","224.0.0.0/4","255.255.255.255/32"],"networks":13267}

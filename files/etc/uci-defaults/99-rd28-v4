@@ -1,0 +1,38 @@
+#!/bin/sh
+# Fresh installs in router mode only. No direct LAN fallback while TUN is down.
+[ "$(cat /tmp/sysinfo/board_name)" = xiaomi,rd28 ] || exit 0
+uci -q delete network.wan6
+uci -q delete network.lan.ip6assign
+/etc/init.d/sing-box disable
+/etc/init.d/rd28-vpn enable || exit 1
+uci -q batch <<'EOF' || exit 1
+set firewall.rd28_no_direct=rule
+set firewall.rd28_no_direct.name='Deny direct LAN to WAN'
+set firewall.rd28_no_direct.src='lan'
+set firewall.rd28_no_direct.dest='wan'
+set firewall.rd28_no_direct.proto='all'
+set firewall.rd28_no_direct.family='any'
+set firewall.rd28_no_direct.target='REJECT'
+set firewall.rd28_tun=zone
+set firewall.rd28_tun.name='rdvpn'
+add_list firewall.rd28_tun.device='rdvpn0'
+set firewall.rd28_tun.input='REJECT'
+set firewall.rd28_tun.output='ACCEPT'
+set firewall.rd28_tun.forward='REJECT'
+set firewall.rd28_forward=forwarding
+set firewall.rd28_forward.src='lan'
+set firewall.rd28_forward.dest='rdvpn'
+add_list dhcp.@dnsmasq[0].server='127.0.0.1#5354'
+set dhcp.@dnsmasq[0].cachesize='0'
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ndp='disabled'
+set dhcp.@dnsmasq[0].noresolv='1'
+set dhcp.@dnsmasq[0].filter_aaaa='1'
+set luci.main.lang='en'
+commit firewall
+commit dhcp
+commit network
+commit luci
+EOF
+exit 0

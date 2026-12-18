@@ -42,7 +42,7 @@ ensure_wan_zone() {
 		uci -q del_list firewall."$z".network='wan'
 		uci add_list firewall."$z".network='wan'
 		uci -q del_list firewall."$z".network='wan6'
-		uci add_list firewall."$z".network='wan6'
+
 	fi
 }
 
@@ -130,15 +130,13 @@ doublenat)
 	uci set network.wan=interface
 	uci set network.wan.device="$port"
 	uci set network.wan.proto='dhcp'
+	uci set network.wan.ipv6='0'
 
 	uci -q delete network.wan6
-	uci set network.wan6=interface
-	uci set network.wan6.device="$port"
-	uci set network.wan6.proto='dhcpv6'
 
 	uci -q delete dhcp.lan.ignore
-	uci set dhcp.lan.ra='server'
-	uci set dhcp.lan.dhcpv6='server'
+	uci set dhcp.lan.ra='disabled'
+	uci set dhcp.lan.dhcpv6='disabled'
 
 	ensure_wan_zone
 	disable_flowtable_if_nss
@@ -186,18 +184,15 @@ pppoe)
 	uci set network.wan.device="$wan_if"
 	uci set network.wan.proto='pppoe'
 	uci set network.wan.mtu='1492'
-	uci set network.wan.ipv6='auto'
+	uci set network.wan.ipv6='0'
 	[ -n "$prev_user" ] && uci set network.wan.username="$prev_user"
 	[ -n "$prev_pass" ] && uci set network.wan.password="$prev_pass"
 
 	uci -q delete network.wan6
-	uci set network.wan6=interface
-	uci set network.wan6.device='@wan'
-	uci set network.wan6.proto='dhcpv6'
 
 	uci -q delete dhcp.lan.ignore
-	uci set dhcp.lan.ra='server'
-	uci set dhcp.lan.dhcpv6='server'
+	uci set dhcp.lan.ra='disabled'
+	uci set dhcp.lan.dhcpv6='disabled'
 
 	ensure_wan_zone
 	disable_flowtable_if_nss

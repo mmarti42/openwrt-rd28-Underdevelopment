@@ -1,0 +1,7 @@
+{
+  "rd28-vpn": {
+    "description": "Manage RD28 routing and VLESS servers",
+    "read": { "ubus": { "rd28.vpn": [ "status", "sites" ] } },
+    "write": { "ubus": { "rd28.vpn": [ "change" ] } }
+  }
+}

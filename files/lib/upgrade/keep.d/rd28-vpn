@@ -1,0 +1,2 @@
+# Includes private server credentials. Store generated backups securely.
+/etc/rd28-vpn/

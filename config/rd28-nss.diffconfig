@@ -10,22 +10,30 @@ CONFIG_PACKAGE_kmod-ath11k-ahb=y
 CONFIG_PACKAGE_ath11k-firmware-ipq5018-qcn6122=y
 # CONFIG_PACKAGE_wpad-basic-mbedtls is not set
 CONFIG_PACKAGE_wpad-mbedtls=y
-# Web UI (Spanish over HTTPS)
+# English LuCI with the default Bootstrap theme
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_luci-ssl=y
-CONFIG_LUCI_LANG_es=y
-CONFIG_PACKAGE_luci-i18n-base-es=y
-CONFIG_PACKAGE_luci-i18n-firewall-es=y
-# WireGuard
-CONFIG_PACKAGE_kmod-wireguard=y
-CONFIG_PACKAGE_wireguard-tools=y
-CONFIG_PACKAGE_luci-proto-wireguard=y
-# PPPoE (default ISP access in Bolivia is often PPPoE)
+CONFIG_PACKAGE_luci-theme-bootstrap=y
+# Lean sing-box, system TUN and uTLS. No bundled server profile.
+CONFIG_PACKAGE_sing-box=y
+CONFIG_PACKAGE_kmod-inet-diag=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_firewall4=y
+CONFIG_SINGBOX_WITH_UTLS=y
+# CONFIG_SINGBOX_WITH_CLASH_API is not set
+# CONFIG_SINGBOX_WITH_GVISOR is not set
+# CONFIG_SINGBOX_WITH_QUIC is not set
+# CONFIG_SINGBOX_WITH_TAILSCALE is not set
+# CONFIG_SINGBOX_WITH_WIREGUARD is not set
+# CONFIG_PACKAGE_kmod-wireguard is not set
+# CONFIG_PACKAGE_wireguard-tools is not set
+# CONFIG_PACKAGE_iperf3 is not set
+# CONFIG_PACKAGE_ethtool is not set
+# PPPoE and recovery
 CONFIG_PACKAGE_ppp=y
 CONFIG_PACKAGE_ppp-mod-pppoe=y
-# Diagnostics / recovery helpers
 CONFIG_PACKAGE_uboot-envtools=y
-CONFIG_PACKAGE_nano=y
 # Build helpers
 CONFIG_DEVEL=y
 CONFIG_CCACHE=y
@@ -36,12 +44,9 @@ CONFIG_PREINITOPT=y
 CONFIG_TARGET_PREINIT_IP="192.168.50.1"
 CONFIG_TARGET_PREINIT_BROADCAST="192.168.50.255"
 CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y
-# r8: measuring tools and Wake-on-LAN (Tailscale is not included: see report)
-CONFIG_PACKAGE_iperf3=y
-CONFIG_PACKAGE_ethtool=y
+# Preserve Wake-on-LAN and TUN
 CONFIG_PACKAGE_etherwake=y
 CONFIG_PACKAGE_luci-app-wol=y
-CONFIG_PACKAGE_luci-i18n-wol-es=y
 CONFIG_PACKAGE_kmod-tun=y
 # Keep 256 MiB rootfs/RAM slim (no USB or ext4)
 # CONFIG_PACKAGE_kmod-usb-core is not set

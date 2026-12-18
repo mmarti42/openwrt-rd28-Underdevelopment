@@ -1,0 +1,8 @@
+{
+  "admin/network/rd28vpn": {
+    "title": "VPN & Routing",
+    "order": 35,
+    "action": { "type": "view", "path": "rd28/vpn" },
+    "depends": { "acl": [ "rd28-vpn" ] }
+  }
+}

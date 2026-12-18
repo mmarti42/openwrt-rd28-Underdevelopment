@@ -2,7 +2,7 @@
 # Xiaomi RD28 r10: give one jack the WAN role (r9/r10 ship with all four
 # jacks in the LAN and no WAN, so nothing reaches the LAN by mistake).
 #   rd28-wan show
-#   rd28-wan set lan1 dhcp        jack 1 (next to RESET) as DHCP WAN (+ wan6)
+#   rd28-wan set lan1 dhcp        jack 1 (next to RESET) as DHCP WAN
 #   rd28-wan set lan1 pppoe       PPPoE on jack 1; then set user and password:
 #       uci set network.wan.username='...'; uci set network.wan.password='...'
 #       uci commit network; ifup wan          (or in LuCI: Red > Interfaces)
@@ -33,16 +33,14 @@ set)
 	uci set network.wan=interface
 	uci set network.wan.device="$port"
 	uci set network.wan.proto="$proto"
-	uci set network.wan6=interface
-	uci set network.wan6.device="$port"
-	uci set network.wan6.proto=dhcpv6
-	[ "$proto" = pppoe ] && uci set network.wan6.device='@wan' && uci set network.wan.ipv6=auto
+
+	uci set network.wan.ipv6='0'
 	z=$(wanzone)
 	if [ -n "$z" ]; then
 		uci -q del_list firewall."$z".network=wan;  uci add_list firewall."$z".network=wan
-		uci -q del_list firewall."$z".network=wan6; uci add_list firewall."$z".network=wan6
+		uci -q del_list firewall."$z".network=wan6
 	else
-		echo "no firewall zone 'wan' found: add wan/wan6 to a WAN zone in LuCI"; fi
+		echo "no firewall zone 'wan' found: add wan to a WAN zone in LuCI"; fi
 	uci commit network; uci commit firewall
 	/etc/init.d/network reload; /etc/init.d/firewall reload
 	echo "WAN = $port ($proto)" ;;

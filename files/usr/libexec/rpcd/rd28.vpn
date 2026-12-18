@@ -1,0 +1,198 @@
+#!/usr/bin/ucode
+'use strict';
+import * as fs from 'fs';
+import { urldecode } from 'lucihttp';
+
+const base = '/usr/share/rd28-vpn/';
+const data = '/etc/rd28-vpn/';
+const tmp = '/var/run/rd28-vpn/';
+const methods = {
+	status: {}, sites: {},
+	change: { revision: 0, op: '', value: '', route: '', id: 0 }
+};
+const defaults = json(fs.readfile(base + 'defaults.json'));
+let error = 'Operation failed';
+function require_ok(ok, msg) {
+	if (!ok) {
+		error = msg;
+		die(msg);
+	}
+}
+function name(s, allowIP) {
+	let d = lc(trim(s ?? ''));
+	d = replace(replace(d, /^\*?\./, ''), /\.$/, '');
+	let labels = split(d, '.');
+	require_ok(length(d) && length(d) <= 253, 'Invalid domain');
+	for (let l in labels)
+		require_ok(match(l, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/), 'Use a domain without URL, path or port');
+	if (match(labels[-1], /^[0-9]+$/)) {
+		require_ok(allowIP && length(labels) == 4, 'Expected a domain');
+		for (let l in labels)
+			require_ok(match(l, /^(0|[1-9][0-9]{0,2})$/) && int(l) <= 255, 'Invalid IPv4 address');
+	}
+	return d;
+}
+function server(link) {
+	require_ok(length(link) <= 4096, 'Link too long');
+	let m = match(trim(link), /^vless:\/\/([0-9a-fA-F-]+)@([^:\/?#@]+):([0-9]{1,5})\/?\?([^#[:space:]]+)(#(.*))?$/);
+	require_ok(m && match(lc(m[1]), /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/), 'Invalid VLESS link or UUID');
+	let host = name(m[2], true), port = int(m[3], 10);
+	require_ok(port > 0 && port <= 65535, 'Invalid port');
+	let q = {};
+	for (let pair in split(m[4], '&')) {
+		let eq = index(pair, '=');
+		if (!length(pair)) continue;
+		require_ok(eq > 0, 'Invalid query');
+		let k = substr(pair,0,eq);
+		require_ok(match(k,/^[a-zA-Z0-9_-]+$/) && !(k in q) && k != '__proto__', 'Invalid or repeated parameter');
+		q[k] = urldecode(substr(pair,eq+1));
+	}
+	let kind = q.type || 'tcp';
+	require_ok(kind in ['tcp','raw','ws'] && (!q.headerType || q.headerType == 'none'), 'Supported transports: TCP, raw, WebSocket');
+	require_ok(!q.encryption || q.encryption == 'none', 'Unsupported encryption');
+	require_ok(q.security in ['reality','tls'], 'TLS or REALITY required');
+	require_ok(!q.flow || (q.flow == 'xtls-rprx-vision' && kind != 'ws'), 'Unsupported flow');
+	let tls = { enabled: true, server_name: name(q.sni || host, false) };
+	if (q.alpn) tls.alpn = split(q.alpn, ',');
+	if (q.fp || q.security == 'reality') {
+		let fp = q.fp || 'chrome';
+		require_ok(fp in ['chrome','firefox','edge','safari','ios','android','360','qq','random','randomized'], 'Unknown fingerprint');
+		tls.utls = { enabled:true, fingerprint:fp };
+	}
+	if (q.security == 'reality') {
+		require_ok(match(q.pbk || '', /^[A-Za-z0-9_-]{43}$/) && match(q.sid || '', /^([0-9a-fA-F]{2}){0,8}$/), 'Invalid REALITY public key or short ID');
+		tls.reality = { enabled:true, public_key:q.pbk, short_id:q.sid || '' };
+	}
+	let out = { type:'vless', tag:'vpn', server:host, server_port:port, uuid:m[1], tls };
+	if (q.flow) out.flow = q.flow;
+	if (kind == 'ws') out.transport = { type:'ws', path:q.path || '/', headers:{ Host:name(q.host || tls.server_name,false) } };
+	let label = trim(urldecode(m[6] || '')) || host;
+	require_ok(length(label) <= 128 && !match(label,/[[:cntrl:]]/), 'Invalid server label');
+	return { label, out };
+}
+function active(s) {
+	for (let v in s.servers)
+		if (v.id == s.selected) return v;
+	return null;
+}
+function config(s) {
+	let r = [{inbound:'resolver',action:'hijack-dns'}, {port:53,action:'hijack-dns'}];
+	let outs = [{type:'direct',tag:'direct'}], sets = [], dr = [];
+	if (s.enabled) {
+		let a = active(s);
+		require_ok(a, 'Select a server first');
+		push(outs,a.out);
+		for (let tag in ['sites','ru'])
+			push(sets, { type:'local', tag, format:'binary', path:base+tag+'.srs' });
+		push(r,{action:'sniff',sniffer:['http','tls','quic'],timeout:'400ms'});
+		for (let rule in [...s.changes,...defaults.domains]) {
+			let key = rule.exact ? 'domain' : 'domain_suffix';
+			let rr = {action:'route',outbound:rule.route};
+			rr[key] = rule.domain;
+			push(r,rr);
+			let dns = {action:'route',server:rule.route=='vpn'?'remote':'localdns'};
+			dns[key] = rule.domain;
+			push(dr,dns);
+		}
+		push(dr,{rule_set:'sites', action:'route', server:'localdns'});
+		push(r,{rule_set:'sites', action:'route',outbound:'direct'},
+			{ip_cidr:defaults.local,action:'route',outbound:'direct'},
+			{rule_set:'ru',action:'route',outbound:'direct'});
+	}
+	let servers = [{type:'udp',tag:'localdns',server:'1.1.1.1'}];
+	if (s.enabled) push(servers,{type:'https',tag:'remote',server:'1.1.1.1',detour:'vpn'});
+	return {
+		log:{level:'error'},
+		dns:{servers,rules:dr,final:s.enabled?'remote':'localdns',strategy:'ipv4_only',reverse_mapping:true,cache_capacity:1024},
+		inbounds:[
+			{type:'direct',tag:'resolver',listen:'127.0.0.1',listen_port:5354},
+			{type:'tun',tag:'lan',interface_name:'rdvpn0',address:['172.31.254.1/30'],
+				mtu:1400,stack:'system',auto_route:true,include_interface:['br-lan'],dns_mode:'disabled'}
+		],
+		route:{rules:r,rule_set:sets,default_domain_resolver:'localdns',final:s.enabled?'vpn':'direct'},
+		outbounds:outs
+	};
+}
+function load() {
+	if (!fs.stat(data+'state.json')) return {revision:0,enabled:false,selected:0,servers:[],changes:[]};
+	return json(fs.readfile(data+'state.json'));
+}
+function save(dir, file, obj) {
+	let bytes = sprintf('%J', obj);
+	let f = fs.open(dir+file+'.tmp','w',0600);
+	require_ok(f && f.write(bytes)==length(bytes) && f.close() && fs.rename(dir+file+'.tmp',dir+file), 'Could not save settings');
+}
+function ready() {
+	return !!fs.stat('/sys/class/net/rdvpn0');
+}
+function status(s) {
+	return { revision:s.revision, enabled:s.enabled, running:ready(), selected:s.selected,
+		servers:map(s.servers, v=>({id:v.id,label:v.label,host:v.out.server,port:v.out.server_port})),
+		changes:s.changes,defaults:defaults.domains,networks:defaults.networks };
+}
+function edit(s, req) {
+	require_ok(s.revision === req.revision, 'Settings changed. Reload this page.');
+	let id = req.id, op=req.op;
+	if (op=='add') {
+		require_ok(length(s.servers)<12,'Limit: 12 servers');
+		let v = server(req.value);
+		v.id = s.revision+1;
+		push(s.servers,v);
+		if (!s.selected) s.selected = v.id;
+	}
+	else if (op=='select' || op=='delete') {
+		require_ok(length(filter(s.servers,v=>v.id===id)), 'Unknown server');
+		if (op=='select') s.selected=id;
+		else {
+			require_ok(!s.enabled || s.selected!=id, 'Switch server or disable VPN before deleting');
+			s.servers=filter(s.servers,v=>v.id!=id);
+			if (s.selected==id) s.selected=length(s.servers)?s.servers[0].id:0;
+		}
+	}
+	else if (op=='on' || op=='off') s.enabled=op=='on';
+	else if (op=='reset') s.changes=[];
+	else if (op in ['rule','remove','exclude']) {
+		let domain=name(req.value,false);
+		s.changes=filter(s.changes,v=>v.domain!=domain);
+		if (op!='remove') {
+			require_ok(req.route in ['direct','vpn'] && length(s.changes)<256, 'Invalid route or too many overrides');
+			unshift(s.changes,{domain,route:op=='exclude'?'vpn':req.route,exact:op=='exclude' && id==1});
+		}
+	}
+	else require_ok(false,'Unknown operation');
+	s.revision++;
+}
+function main() {
+	if (ARGV[0]=='list') return methods;
+	if (ARGV[0]=='call' && ARGV[1]=='sites') return json(fs.readfile(base+'sites.json')).rules[0];
+	if (ARGV[0]=='call' && ARGV[1]=='status') return status(load());
+	fs.mkdir(tmp,0700);
+	fs.mkdir(data,0700);
+	if (ARGV[0]=='prepare') {
+		save(tmp,'run.json',config(load()));
+		return {};
+	}
+	require_ok(ARGV[0]=='call' && ARGV[1]=='change','Bad call');
+	let lock=fs.open(tmp+'lock','w',0600);
+	require_ok(lock && lock.lock('x'), 'Could not acquire lock');
+	let s=load(), req=json(fs.stdin.read('all'));
+	edit(s,req);
+	let check=config(s);
+	if(req.op=='add') {
+		// Check the newly added node even when another node is selected.
+		let probe={...s,enabled:true,selected:s.servers[-1].id};
+		check=config(probe);
+	}
+	save(tmp,'candidate.json',check);
+	let ok=system('/usr/bin/sing-box check -c /var/run/rd28-vpn/candidate.json >/dev/null 2>&1');
+	fs.unlink(tmp+'candidate.json');
+	require_ok(ok==0,'sing-box rejected the configuration. Previous settings kept.');
+	save(data,'state.json',s);
+	require_ok(system('/etc/init.d/rd28-vpn restart >/dev/null 2>&1')==0,'Saved, but service restart failed');
+	return status(s);
+}
+try { printf('%J\n', main()); }
+catch (e) {
+	if (ARGV[0]=='prepare') exit(1);
+	printf('%J\n',{error});
+}
